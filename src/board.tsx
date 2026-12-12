@@ -30,10 +30,11 @@ function ThreeBoard(props:Props){const host=useRef<HTMLDivElement>(null);const c
 const symbols={w:{p:'♙',r:'♖',n:'♘',b:'♗',q:'♕',k:'♔'},b:{p:'♟',r:'♜',n:'♞',b:'♝',q:'♛',k:'♚'}};
 export default function Board(props:Props){
  const [mode,setMode]=useState(localStorage.getItem('board-mode')==='2d'?'2d':'3d');
+ useEffect(()=>{const sync=(e:Event)=>{const next=(e as CustomEvent<string>).detail;if(next==='2d'||next==='3d')setMode(next);};window.addEventListener('nocturne:board-mode',sync);return()=>window.removeEventListener('nocturne:board-mode',sync);},[]);
  const game=new Chess(props.fen);
  const squares=Array.from({length:64},(_,i)=>('abcdefgh'[i%8]+(8-Math.floor(i/8))) as Square);
  if(props.flipped)squares.reverse();
- return <div className="board-surface"><div className="view-switch" role="group" aria-label="Board view">{['2d','3d'].map(value=><button key={value} aria-pressed={mode===value} onClick={()=>{setMode(value);localStorage.setItem('board-mode',value);}}>{value.toUpperCase()}</button>)}</div>{mode==='3d'?<ThreeBoard {...props}/>:<div className="board-2d-frame"><div className="board-2d" aria-label="Interactive 2D chess board">{squares.map(square=>{
+ return <div className="board-surface"><div className="view-switch" role="group" aria-label="Board view">{['2d','3d'].map(value=><button key={value} aria-pressed={mode===value} onClick={()=>{setMode(value);localStorage.setItem('board-mode',value);window.dispatchEvent(new CustomEvent('nocturne:board-mode',{detail:value}));}}>{value.toUpperCase()}</button>)}</div>{mode==='3d'?<ThreeBoard {...props}/>:<div className="board-2d-frame"><div className="board-2d" aria-label="Interactive 2D chess board">{squares.map(square=>{
  const p=game.get(square),dark=(square.charCodeAt(0)+Number(square[1]))%2===0;
  return <button key={square} className={['tile',dark?'tile-dark':'tile-light',props.selected===square?'tile-selected':'',props.last.includes(square)?'tile-last':'',p?.type==='k'&&p.color===game.turn()&&game.isCheck()?'tile-check':''].join(' ')} onClick={()=>props.onPick(square)} aria-label={square+(p?' '+(p.color==='w'?'White ':'Black ')+({p:'pawn',r:'rook',n:'knight',b:'bishop',q:'queen',k:'king'}[p.type]):' empty')+(props.legal.includes(square)?', legal move':'')} aria-pressed={props.selected===square}><span className={p?.color==='w'?'piece-white':'piece-black'}>{p?symbols[p.color][p.type]:''}</span>{props.legal.includes(square)&&<i className={p?'capture-ring':'move-dot'}/>}<small>{square}</small></button>;
  })}</div></div>}</div>;

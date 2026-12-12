@@ -17,9 +17,9 @@ test('practice opens without login and both board views are available',async({pa
  await expect(page.getByRole('heading',{name:'Your next move.'})).toBeVisible();
 });
 
-async function mockLobby(page:any,moves:string[]=[],status='active'){
+async function mockLobby(page:any,moves:string[]=[],status='active',myColor:'w'|'b'='w'){
  const chess=new Chess();moves.forEach(m=>chess.move(m));
- const match={id:'match1',code:'ABC123',white:'me',black:'other',fen:chess.fen(),moves,status,result:status==='finished'?'0-1':null};
+ const match={id:'match1',code:'ABC123',white:myColor==='w'?'me':'other',black:myColor==='w'?'other':'me',fen:chess.fen(),moves,status,result:status==='finished'?'0-1':null};
  const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64')+'.test';
  await page.addInitScript(({token,moves}:{token:string;moves:string[]})=>{
   const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
@@ -134,6 +134,202 @@ test('practice navigation warns before leaving an active match',async({page})=>{
  await expect(page.getByRole('heading',{name:'Quit this match?'})).toBeVisible();
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  await expect(page.getByRole('button',{name:'Back to lobby',exact:true})).toBeVisible();
+});
+test('online lobby seats display captured pieces for both players',async({page})=>{
+ await mockLobby(page,['e4']);
+ const seats=page.locator('.seat');
+ await expect(seats.nth(0).locator('.captures')).toHaveText('All pieces on the board');
+ await expect(seats.nth(1).locator('.captures')).toHaveText('All pieces on the board');
+
+ await mockLobby(page,['e4','d5','exd5','Qxd5','Qg4','Bxg4'],'active','w');
+ await expect(seats.nth(0)).toContainText('Aarav · Black');
+ await expect(seats.nth(0).locator('.captures')).toHaveText('♟ ♛');
+ await expect(seats.nth(1)).toContainText('You · White');
+ await expect(seats.nth(1).locator('.captures')).toHaveText('♟');
+
+ await mockLobby(page,['e4','d5','exd5','Qxd5','Qg4','Bxg4'],'active','b');
+ await expect(seats.nth(0)).toContainText('Aarav · White');
+ await expect(seats.nth(0).locator('.captures')).toHaveText('♟');
+ await expect(seats.nth(1)).toContainText('You · Black');
+ await expect(seats.nth(1).locator('.captures')).toHaveText('♟ ♛');
+});
+test('online match shows Add to friend list button for non-friend opponent',async({page})=>{
+ const chess=new Chess();chess.move('e4');
+ const match={id:'match1',code:'ABC123',white:'me',black:'stranger',fen:chess.fen(),moves:['e4'],status:'active',result:null};
+ const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64')+'.test';
+ await page.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+  localStorage.setItem('match:me','match1');
+ },{token});
+ await page.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  const data=path.endsWith('/friends/requests')?(route.request().method()==='POST'?{ok:true}:[]):path.endsWith('/friends')?[]:path.includes('/users/')?{id:'stranger',name:'Rohan',publicId:'NC-998877'}:match;
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page.route('**/socket.io/**',route=>route.abort());
+ await page.goto('/#online');
+ const addBtn=page.getByRole('button',{name:'Add to friend list',exact:true});
+ await expect(addBtn).toBeVisible();
+ await addBtn.click();
+ await expect(page.getByRole('status')).toContainText('Friend request sent');
+});
+test('offline checkmate shows winning modal that closes on cross and outside click, and triggers chess sounds',async({page})=>{
+ await page.addInitScript(()=>{
+  localStorage.setItem('board-mode','2d');
+  (window as any).__oscCount=0;(window as any).__noiseCount=0;
+  const NativeCtx=window.AudioContext;
+  window.AudioContext=class extends NativeCtx{
+   createOscillator(){(window as any).__oscCount++;return super.createOscillator();}
+   createBufferSource(){(window as any).__noiseCount++;return super.createBufferSource();}
+  } as typeof AudioContext;
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'Change mode',exact:true}).click();
+ await page.getByText('Two players',{exact:true}).click();
+ await page.getByRole('button',{name:'Start game',exact:true}).click();
+
+ // Normal move (1 oscillator + 1 noise burst)
+ await page.getByRole('button',{name:'f2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'f3 empty, legal move',exact:true}).click();
+ const afterMove=await page.evaluate(()=>({osc:(window as any).__oscCount,noise:(window as any).__noiseCount}));
+ expect(afterMove.osc).toBe(1);
+ expect(afterMove.noise).toBe(1);
+
+ // Capture (2 oscillators + 2 noise bursts, distinct from normal move)
+ await page.getByRole('button',{name:'e7 Black pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e5 empty, legal move',exact:true}).click();
+ await page.getByRole('button',{name:'g2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'g4 empty, legal move',exact:true}).click();
+ await page.getByRole('button',{name:'d8 Black queen',exact:true}).click();
+ await page.getByRole('button',{name:'h4 empty, legal move',exact:true}).click();
+
+ const dialog=page.getByRole('dialog');
+ await expect(dialog).toBeVisible();
+ await expect(dialog.getByRole('heading',{name:'Black wins!'})).toBeVisible();
+ await expect(dialog.getByText(/Checkmate/)).toBeVisible();
+ const afterMate=await page.evaluate(()=>(window as any).__oscCount);
+ expect(afterMate).toBeGreaterThan(afterMove.osc+5);
+
+ // Close via cross button
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(dialog).toBeHidden();
+
+ // Undo and replay checkmate, then close by clicking outside the modal
+ await page.getByRole('button',{name:'Undo move',exact:true}).click();
+ await page.getByRole('button',{name:'d8 Black queen',exact:true}).click();
+ await page.getByRole('button',{name:'h4 empty, legal move',exact:true}).click();
+ await expect(dialog).toBeVisible();
+ await page.mouse.click(10,10);
+ await expect(dialog).toBeHidden();
+
+ // Verify capture sound triggers multi-hit impact distinct from normal move
+ await page.getByRole('button',{name:'New game',exact:true}).click();
+ await page.getByRole('button',{name:'Start game',exact:true}).click();
+ await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
+ await page.getByRole('button',{name:'d7 Black pawn',exact:true}).click();
+ await page.getByRole('button',{name:'d5 empty, legal move',exact:true}).click();
+ const beforeCapture=await page.evaluate(()=>({osc:(window as any).__oscCount,noise:(window as any).__noiseCount}));
+ await page.getByRole('button',{name:'e4 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'d5 Black pawn, legal move',exact:true}).click();
+ const afterCapture=await page.evaluate(()=>({osc:(window as any).__oscCount,noise:(window as any).__noiseCount}));
+ expect(afterCapture.osc-beforeCapture.osc).toBe(2);
+ expect(afterCapture.noise-beforeCapture.noise).toBe(2);
+
+ // Practice header mute stops all move/capture sounds
+ await page.getByRole('button',{name:'Mute sound',exact:true}).click();
+ const beforeMuted=await page.evaluate(()=>({osc:(window as any).__oscCount,noise:(window as any).__noiseCount}));
+ await page.getByRole('button',{name:'e7 Black pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e6 empty, legal move',exact:true}).click();
+ const afterMuted=await page.evaluate(()=>({osc:(window as any).__oscCount,noise:(window as any).__noiseCount}));
+ expect(afterMuted).toEqual(beforeMuted);
+
+ // Verify draw sound and draw modal via threefold repetition
+ await page.getByRole('button',{name:'New game',exact:true}).click();
+ await page.getByRole('button',{name:'Start game',exact:true}).click();
+ const repMoves=[
+  ['g1 White knight','f3 empty, legal move'],
+  ['g8 Black knight','f6 empty, legal move'],
+  ['f3 White knight','g1 empty, legal move'],
+  ['f6 Black knight','g8 empty, legal move'],
+  ['g1 White knight','f3 empty, legal move'],
+  ['g8 Black knight','f6 empty, legal move'],
+  ['f3 White knight','g1 empty, legal move'],
+  ['f6 Black knight','g8 empty, legal move'],
+ ];
+ for(const [from,to] of repMoves){
+  await page.getByRole('button',{name:from,exact:true}).click();
+  await page.getByRole('button',{name:to,exact:true}).click();
+ }
+ await expect(dialog.getByRole('heading',{name:'A well-played draw.'})).toBeVisible();
+ await page.mouse.click(10,10);
+ await expect(dialog).toBeHidden();
+});
+test('online winning modal closes on cross and outside click',async({page,context})=>{
+ await mockLobby(page,['f3','e5','g4','Qh4#'],'finished');
+ const dialog=page.getByRole('dialog');
+ await expect(dialog).toBeVisible({timeout:10000});
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(dialog).toBeHidden();
+
+ const page2=await context.newPage();
+ await mockLobby(page2,['f3','e5','g4','Qh4#'],'finished');
+ const dialog2=page2.getByRole('dialog');
+ await expect(dialog2).toBeVisible({timeout:10000});
+ await page2.mouse.click(10,10);
+ await expect(dialog2).toBeHidden();
+});
+test('settings icon and volume slider work in both practice and online lobby',async({page,context})=>{
+ await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
+ await page.goto('/');
+
+ // Practice New game dialog has sound volume adjustment
+ await page.getByRole('button',{name:'New game',exact:true}).click();
+ const setupDialog=page.getByRole('dialog');
+ await expect(setupDialog.getByText('Sound volume')).toBeVisible();
+ await setupDialog.getByRole('button',{name:'Low',exact:true}).click();
+ await expect(setupDialog.locator('.volume-value')).toHaveText('Low · 25%');
+ await setupDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+
+ // Practice header Settings icon opens Table settings with multiple adjustment options
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ const settingsDialog=page.getByRole('dialog');
+ await expect(settingsDialog.getByRole('heading',{name:'Table settings'})).toBeVisible();
+ await expect(settingsDialog.locator('.volume-value')).toHaveText('Low · 25%');
+ await settingsDialog.getByRole('button',{name:'High',exact:true}).click();
+ await expect(settingsDialog.locator('.volume-control')).toHaveClass(/is-adjusting/);
+ await expect(settingsDialog.locator('.volume-value')).toHaveText('High · 100%');
+ await settingsDialog.getByRole('button',{name:'Done',exact:true}).click();
+
+ // Online lobby has Settings icon sharing volume and adjustment options
+ const page2=await context.newPage();
+ await page2.setViewportSize({width:390,height:844});
+ await mockLobby(page2,['e4']);
+ await expect(page2.getByRole('button',{name:'Friends',exact:true})).toHaveCount(0);
+ await expect(page2.getByRole('button',{name:'Open friends',exact:true})).toHaveCount(0);
+ await page2.getByRole('button',{name:'Fullscreen',exact:true}).click();
+ await expect(page2.getByRole('button',{name:'Settings',exact:true})).toBeVisible();
+ await page2.getByRole('button',{name:'Settings',exact:true}).click();
+ const settingsDialog2=page2.getByRole('dialog');
+ await expect(settingsDialog2.getByRole('heading',{name:'Table settings'})).toBeVisible();
+ await expect(settingsDialog2.locator('.volume-value')).toHaveText('High · 100%');
+ await settingsDialog2.getByRole('button',{name:'Low',exact:true}).click();
+ await expect(settingsDialog2.locator('.volume-value')).toHaveText('Low · 25%');
+ await settingsDialog2.getByRole('button',{name:'Done',exact:true}).click();
+ expect(await page2.evaluate(()=>localStorage.getItem('nocturne_volume'))).toBe('25');
+ expect(await page2.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+
+ // Practice phone fullscreen also exposes Settings button
+ const page3=await context.newPage();
+ await page3.setViewportSize({width:390,height:844});
+ await page3.addInitScript(()=>localStorage.setItem('board-mode','2d'));
+ await page3.goto('/');
+ await page3.getByRole('button',{name:'View board fullscreen',exact:true}).click();
+ await expect(page3.getByRole('button',{name:'Settings',exact:true})).toBeVisible();
+ await page3.getByRole('button',{name:'Settings',exact:true}).click();
+ await expect(page3.getByRole('dialog').getByRole('heading',{name:'Table settings'})).toBeVisible();
 });
 
 
