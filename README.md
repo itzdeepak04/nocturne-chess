@@ -1,71 +1,150 @@
-# Nocturne Chess — local source edition
+# Nocturne Chess UI
 
-The same game source as the published Nocturne Chess, including the computer-worker loading fix and fallback. This download uses a standalone React + TypeScript + Vite setup for easy local use. It does not require the original hosting platform.
+React + TypeScript + Vite frontend for **Nocturne Chess**, supporting offline play (vs local AI or two-player pass-and-play) and realtime online multiplayer with friends, match chat, WebRTC voice, clocks, and 2D/3D boards.
 
-## Setup (Windows, macOS or Linux)
+## Features
 
-1. Install Node.js 22.13 or newer with npm.
-2. Extract this ZIP. Open the `nocturne-chess` folder in VS Code.
-3. Open Terminal > New Terminal. Make sure you are in the folder containing `package.json`.
-4. Verify your installation:
+- **Practice Mode (No Login Required)**
+  - Play against a Web Worker alpha-beta chess engine (`Easy`, `Medium`, `Hard`) or local two-player mode.
+  - Choose White or Black, optional chess clocks (`Untimed`, `3 + 2`, `5 min`, `10 min`), undo moves, resign, and review end-of-game result modals.
+- **Online Multiplayer Club**
+  - JWT authentication (register / sign in) and unique `NC-XXXXXX` player IDs.
+  - Create private 6-character match rooms with optional time controls, join by code, or send/receive realtime friend invitations.
+  - Realtime move sync via Socket.IO with HTTP fallback, premoves, draw offers (`Offer`, `Accept`, `Decline`), resignation, timeout claims, rematch invites, and match history / W-D-L record.
+  - Friends manager with live online presence, request accept/decline, and friend removal.
+  - In-match text chat and peer-to-peer WebRTC voice chat with independent microphone and headset controls.
+- **Board, Audio & Accessibility**
+  - Seamless switching between **3D** (Three.js with orbit/zoom) and **2D** (tap-to-move and pointer drag-and-drop) boards, plus an accessible flat board.
+  - Captured piece trays and net material advantage badges (`+3`, `+5`).
+  - Move history replay (`|<`, `<`, `>`, `>|`, clickable moves) and 1-click **PGN** / **FEN** export.
+  - Synthesized Web Audio sound effects (move, capture, castling, check, checkmate, draw) with an animated volume control (`Mute`, `Low`, `Medium`, `High`, `0–100%`).
+  - Responsive layout and fullscreen mode across desktop, tablet, and phone (portrait & landscape).
 
-```sh
-node --version
-npm --version
+## Tech Stack
+
+- **Framework**: React 19, TypeScript 5.9, Vite 8
+- **Chess & 3D**: `chess.js`, `three`
+- **Realtime**: `socket.io-client`, native `RTCPeerConnection` (WebRTC)
+- **UI & Styling**: Tailwind CSS v4, Radix UI primitives, `lucide-react`
+- **Testing**: Playwright (`@playwright/test`)
+
+## Folder Structure
+
+```text
+chess-ui/
+├── index.html
+├── package.json
+├── tsconfig.json
+├── vite.config.ts                  # Vite config with @ -> ./src alias
+├── playwright.config.ts
+├── postcss.config.mjs
+├── .env.example
+├── public/
+│   └── favicon.svg
+├── tests/
+│   ├── communication.spec.ts       # Chat & WebRTC voice E2E tests
+│   └── lobby.spec.ts               # Practice, online lobby, modals & mobile E2E tests
+└── src/
+    ├── main.tsx                    # React entry point
+    ├── app/
+    │   └── App.tsx                 # Top-level navigation, route & session lifecycle
+    ├── features/
+    │   ├── auth/
+    │   │   └── AuthPage.tsx        # Sign in / registration form
+    │   ├── practice/
+    │   │   └── PracticePage.tsx    # Offline chess mode (vs AI / local 2-player)
+    │   └── online/
+    │       ├── OnlinePage.tsx      # Online lobby, rooms, friends & realtime match
+    │       └── useCommunication.ts # Match chat & WebRTC voice state hook
+    ├── components/
+    │   ├── chess/
+    │   │   ├── Board.tsx           # 2D (tap & drag) + 3D Three.js board
+    │   │   └── MatchUi.tsx         # MoveHistory, ResultDialog, SettingsDialog, VolumeControl, helpers
+    │   └── ui/                     # Reusable Radix + Tailwind UI primitives
+    │       ├── button.tsx
+    │       ├── dialog.tsx
+    │       └── radio-group.tsx
+    ├── engine/
+    │   ├── engine.mjs              # Alpha-beta chess search & positional evaluation
+    │   ├── engine.d.mts            # TypeScript declarations for engine
+    │   └── chess.worker.ts         # Web Worker wrapper for AI moves
+    ├── services/
+    │   ├── apiClient.ts            # REST API fetch wrapper
+    │   ├── realtime.ts             # Socket.IO /game client singleton
+    │   └── voice.ts                # WebRTC peer connection & audio stream controller
+    ├── lib/
+    │   ├── fullscreen.ts           # Fullscreen API helpers with mobile fallback
+    │   ├── sound.ts                # Web Audio sound synthesizer & volume persistence
+    │   └── utils.ts                # Classname helper (cn)
+    ├── styles/
+    │   ├── globals.css             # Theme variables, Practice, Auth & shared responsive rules
+    │   └── online.css              # Navigation, Online club, fullscreen & widget styles
+    └── types/
+        └── worker-import.d.ts      # Vite ?worker ambient module type
 ```
 
-5. Install packages (internet required):
+## Prerequisites
+
+- **Node.js** `>= 22.13.0` and `npm`
+- **Nocturne Chess API** (`../chess-api`) running locally if you want to use Online Lobby features (Practice mode works completely standalone).
+
+## Running Locally
+
+1. Install dependencies:
+   ```sh
+   npm ci
+   ```
+2. (Optional) Copy `.env.example` to `.env` if your API is not on `http://localhost:3000`:
+   ```sh
+   cp .env.example .env
+   ```
+3. Start the Vite development server:
+   ```sh
+   npm run dev
+   ```
+4. Open [http://localhost:5173](http://localhost:5173).
+
+## Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VITE_API_URL` | `http://localhost:3000/api` | Base URL for REST API calls |
+| `VITE_SOCKET_URL` | `http://localhost:3000` | Base URL for Socket.IO `/game` connection |
+
+## Available Scripts
+
+| Script | Description |
+| --- | --- |
+| `npm run dev` | Start Vite dev server on `http://localhost:5173` |
+| `npm run build` | Run TypeScript type check (`tsc --noEmit`) and build `dist/` |
+| `npm run preview` | Serve the production `dist/` build locally on port `4173` |
+
+## Testing
+
+End-to-end tests use Playwright (Chromium/Chrome):
 
 ```sh
-npm ci
+npx playwright test
 ```
 
-6. Start the development server:
+Run a specific suite:
 
 ```sh
-npm run dev
+npx playwright test tests/lobby.spec.ts
+npx playwright test tests/communication.spec.ts
 ```
 
-7. Open http://localhost:5173. If that port is occupied, use the Local URL printed in your terminal.
-8. Keep the terminal open while playing. Press Ctrl+C to stop.
+## Keyboard Shortcuts (In Match)
 
-No backend, database, API key, login, .env file or cloud account is required. Don't open index.html directly; use the development server.
+- `←` / `→` — Step backward / forward through move history
+- `F` — Flip board orientation
+- `M` — Mute / unmute game sound effects
+- `Esc` — Clear selection, cancel premove, exit move replay, or exit fullscreen
 
-## Play
+## Install as Mobile App (PWA)
 
-- Computer mode starts with you as White on Medium difficulty.
-- Change mode or New game lets you choose two players or computer, your side, and Easy/Medium/Hard.
-- Click a piece, then its highlighted destination. Drag to rotate; scroll or pinch to zoom.
-- The speaker button mutes move, capture and check sounds. Audio starts after interaction.
-- Undo takes back your last turn and the computer reply in computer mode.
-- Games are held in memory; refreshing or closing the page clears the game.
-- The computer is a lightweight local chess engine, not Stockfish. Hard is for casual play.
+Nocturne Chess ships as an installable Progressive Web App configured via `public/manifest.webmanifest`, `public/sw.js`, `public/icons/`, and `src/lib/pwa.ts`:
 
-## Production build
-
-```sh
-npm run build
-npm run preview
-```
-
-Open http://localhost:4173. The `dist/` folder contains the compiled files for static hosting. Preview is for testing that build locally.
-
-## Key files
-
-- src/page.tsx: interface, game state, modes, sounds and computer-turn lifecycle.
-- src/board.tsx: Three.js board, pieces, camera and controls.
-- src/engine.mjs: computer search and evaluation.
-- src/chess.worker.ts: background computer engine.
-- src/globals.css: responsive layout and theme.
-- components/ui/: dialogs, radio controls and buttons.
-- vite.config.ts: local build configuration.
-
-## Troubleshooting
-
-- npm not recognized: install Node.js, then reopen VS Code.
-- PowerShell blocks npm.ps1: use Command Prompt, or `npm.cmd ci` and `npm.cmd run dev`.
-- package.json not found: change into the extracted nocturne-chess folder first.
-- Board won't render: enable browser graphics acceleration and use a WebGL-capable browser. A keyboard/accessible board is also provided.
-- Computer turn: wait briefly. A fallback handles worker loading failures and timeouts.
-
-The downloadable edition is type-checked and production-built. Browser visuals and audio have not been manually verified in this environment.
+- **Android (Chrome / Edge / Brave)**: Open the site over HTTPS (or `localhost`), then tap **Install app** in the top navigation bar or choose **Install app / Add to Home screen** in the browser menu.
+- **iPhone & iPad (Safari)**: Open the site in Safari, tap **Install app** (or Safari's **Share** button), then choose **Add to Home Screen**.
+- **Offline Support**: `public/sw.js` caches static app shell assets while bypassing `/api/` and `/socket.io/` live endpoints so Practice mode remains responsive cleanly on flaky mobile connections.

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {api} from './api/client';
-import {GameVoice,VoiceSignal} from './api/voice';
+import {api} from '@/services/apiClient';
+import {GameVoice,VoiceSignal} from '@/services/voice';
 export type ChatMessage={id:string;sender:string;content:string;clientId:string;createdAt:string};
 export function useCommunication(matchId:string|undefined,active:boolean,initiator:boolean,notify:(text:string)=>void){
  const [messages,setMessages]=useState<ChatMessage[]>([]),[mic,setMic]=useState(false),[speaker,setSpeaker]=useState(false),[voiceStatus,setVoiceStatus]=useState('off'),[voiceBusy,setVoiceBusy]=useState(false),[revision,setRevision]=useState(0),[sending,setSending]=useState(false);
