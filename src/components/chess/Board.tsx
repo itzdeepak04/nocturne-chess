@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {Chess,Square} from 'chess.js';
-type Props={fen:string,selected:Square|null,legal:Square[],last:Square[],onPick:(s:Square)=>void,flipped:boolean,view:number,premove?:{from:Square;to:Square}|null,onDropMove?:(from:Square,to:Square)=>void};
+type Props={fen:string,selected:Square|null,legal:Square[],last:Square[],onPick:(s:Square)=>void,flipped:boolean,view:number,premove?:{from:Square;to:Square}|null};
 function piece(type:string,color:string){const group=new T.Group();const mat=new T.MeshStandardMaterial({color:color==='w'?0xeae5d5:0x343c43,roughness:.29,metalness:.22});const trim=new T.MeshStandardMaterial({color:color==='w'?0xcac1a6:0x68747a,metalness:.65,roughness:.28});
  function mesh(geo:T.BufferGeometry,y:number,material=mat){const m=new T.Mesh(geo,material);m.position.y=y;m.castShadow=true;m.receiveShadow=true;group.add(m);return m;}
  mesh(new T.CylinderGeometry(.32,.35,.12,32),.06);mesh(new T.TorusGeometry(.285,.027,8,32),.13,trim).rotation.x=Math.PI/2;
@@ -30,42 +30,13 @@ function ThreeBoard(props:Props){const host=useRef<HTMLDivElement>(null);const c
 const symbols={w:{p:'♙',r:'♖',n:'♘',b:'♗',q:'♕',k:'♔'},b:{p:'♟',r:'♜',n:'♞',b:'♝',q:'♛',k:'♚'}};
 export default function Board(props:Props){
  const [mode,setMode]=useState(localStorage.getItem('board-mode')==='2d'?'2d':'3d');
- const [ghost,setGhost]=useState<{symbol:string;color:'w'|'b';x:number;y:number;from:Square}|null>(null);
- const dragRef=useRef<{from:Square;symbol:string;color:'w'|'b';startX:number;startY:number;active:boolean}|null>(null);
- const suppressClick=useRef(false);
- const propsRef=useRef(props);propsRef.current=props;
  useEffect(()=>{const sync=(e:Event)=>{const next=(e as CustomEvent<string>).detail;if(next==='2d'||next==='3d')setMode(next);};window.addEventListener('nocturne:board-mode',sync);return()=>window.removeEventListener('nocturne:board-mode',sync);},[]);
- useEffect(()=>{
-  const onMove=(e:PointerEvent)=>{
-   const d=dragRef.current;if(!d)return;
-   if(!d.active&&Math.hypot(e.clientX-d.startX,e.clientY-d.startY)>8){
-    d.active=true;
-    if(propsRef.current.selected!==d.from)propsRef.current.onPick(d.from);
-   }
-   if(d.active)setGhost({symbol:d.symbol,color:d.color,x:e.clientX,y:e.clientY,from:d.from});
-  };
-  const onUp=(e:PointerEvent)=>{
-   const d=dragRef.current;if(!d)return;
-   dragRef.current=null;setGhost(null);
-   if(!d.active)return;
-   suppressClick.current=true;setTimeout(()=>{suppressClick.current=false;},0);
-   const hit=document.elementsFromPoint(e.clientX,e.clientY).find(el=>(el as HTMLElement).dataset?.square) as HTMLElement|undefined;
-   const target=hit?.dataset.square as Square|undefined;
-   if(target&&target!==d.from){
-    if(propsRef.current.onDropMove)propsRef.current.onDropMove(d.from,target);
-    else propsRef.current.onPick(target);
-   }
-  };
-  window.addEventListener('pointermove',onMove);window.addEventListener('pointerup',onUp);window.addEventListener('pointercancel',onUp);
-  return()=>{window.removeEventListener('pointermove',onMove);window.removeEventListener('pointerup',onUp);window.removeEventListener('pointercancel',onUp);};
- },[]);
  const game=new Chess(props.fen);
  const squares=Array.from({length:64},(_,i)=>('abcdefgh'[i%8]+(8-Math.floor(i/8))) as Square);
  if(props.flipped)squares.reverse();
  return <div className="board-surface"><div className="view-switch" role="group" aria-label="Board view">{['2d','3d'].map(value=><button key={value} aria-pressed={mode===value} onClick={()=>{setMode(value);localStorage.setItem('board-mode',value);window.dispatchEvent(new CustomEvent('nocturne:board-mode',{detail:value}));}}>{value.toUpperCase()}</button>)}</div>{mode==='3d'?<ThreeBoard {...props}/>:<div className="board-2d-frame"><div className="board-2d" aria-label="Interactive 2D chess board">{squares.map(square=>{
  const p=game.get(square),dark=(square.charCodeAt(0)+Number(square[1]))%2===0;
  const isPremove=props.premove&&(props.premove.from===square||props.premove.to===square);
- const isDraggingOrigin=ghost?.from===square;
- return <button key={square} data-square={square} className={['tile',dark?'tile-dark':'tile-light',props.selected===square?'tile-selected':'',props.last.includes(square)?'tile-last':'',isPremove?'tile-premove':'',p?.type==='k'&&p.color===game.turn()&&game.isCheck()?'tile-check':''].join(' ')} onPointerDown={e=>{if(p&&e.button===0)dragRef.current={from:square,symbol:symbols[p.color][p.type],color:p.color,startX:e.clientX,startY:e.clientY,active:false};}} onClick={()=>{if(suppressClick.current)return;props.onPick(square);}} aria-label={square+(p?' '+(p.color==='w'?'White ':'Black ')+({p:'pawn',r:'rook',n:'knight',b:'bishop',q:'queen',k:'king'}[p.type]):' empty')+(props.legal.includes(square)?', legal move':'')} aria-pressed={props.selected===square}><span className={`${p?.color==='w'?'piece-white':'piece-black'} ${isDraggingOrigin?'is-dragging':''}`}>{p?symbols[p.color][p.type]:''}</span>{props.legal.includes(square)&&<i className={p?'capture-ring':'move-dot'}/>}<small>{square}</small></button>;
- })}</div>{ghost&&<span className={`drag-ghost ${ghost.color==='w'?'piece-white':'piece-black'}`} style={{left:ghost.x,top:ghost.y}} aria-hidden="true">{ghost.symbol}</span>}</div>}</div>;
+ return <button key={square} data-square={square} className={['tile',dark?'tile-dark':'tile-light',props.selected===square?'tile-selected':'',props.last.includes(square)?'tile-last':'',isPremove?'tile-premove':'',p?.type==='k'&&p.color===game.turn()&&game.isCheck()?'tile-check':''].join(' ')} onClick={()=>props.onPick(square)} aria-label={square+(p?' '+(p.color==='w'?'White ':'Black ')+({p:'pawn',r:'rook',n:'knight',b:'bishop',q:'queen',k:'king'}[p.type]):' empty')+(props.legal.includes(square)?', legal move':'')} aria-pressed={props.selected===square}><span className={p?.color==='w'?'piece-white':'piece-black'}>{p?symbols[p.color][p.type]:''}</span>{props.legal.includes(square)&&<i className={p?'capture-ring':'move-dot'}/>}<small>{square}</small></button>;
+ })}</div></div>}</div>;
 }

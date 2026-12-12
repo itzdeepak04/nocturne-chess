@@ -378,7 +378,7 @@ test('resignation banner distinguishes who resigned and friends dialog supports 
  expect(declined).toBe(1);
  expect(removed).toBe(1);
 });
-test('practice supports clocks, material advantage, move replay, drag-and-drop, and resign',async({page})=>{
+test('practice supports clocks, material advantage, move replay, tap-to-move, and resign',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
  await page.goto('/');
 
@@ -389,16 +389,13 @@ test('practice supports clocks, material advantage, move replay, drag-and-drop, 
  await page.getByRole('button',{name:'Start game',exact:true}).click();
  await expect(page.locator('.player-clock').first()).toHaveText('5:00');
 
- // Drag-and-drop e2 -> e4
- const e2Btn=page.getByRole('button',{name:'e2 White pawn',exact:true});
- const e4Btn=page.getByRole('button',{name:'e4 empty',exact:true});
- await e2Btn.scrollIntoViewIfNeeded();
- const e2=await e2Btn.boundingBox();
- const e4=await e4Btn.boundingBox();
- await page.mouse.move(e2!.x+e2!.width/2,e2!.y+e2!.height/2);
- await page.mouse.down();
- await page.mouse.move(e4!.x+e4!.width/2,e4!.y+e4!.height/2,{steps:6});
- await page.mouse.up();
+ // 2D board tiles allow touch scrolling instead of locking touch-action: none
+ const tileTouch=await page.locator('.board-2d .tile').first().evaluate(el=>getComputedStyle(el).touchAction);
+ expect(tileTouch).not.toBe('none');
+
+ // Tap-to-move e2 -> e4
+ await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
  await expect(page.getByRole('button',{name:'e4 White pawn',exact:true})).toBeVisible();
 
  // Black moves d5, White captures exd5 -> +1 material advantage
