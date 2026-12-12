@@ -5,11 +5,65 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-/** Registers the PWA service worker so the app can be installed and played offline. */
+const UPDATE_EVENT = 'nocturne:update-ready';
+let waitingWorker: ServiceWorker | null = null;
+let lastUpdateCheck = 0;
+
+function notifyUpdate(worker: ServiceWorker | null = null) {
+  if (worker) waitingWorker = worker;
+  window.dispatchEvent(new CustomEvent(UPDATE_EVENT));
+}
+
+async function checkProdBundleChanged() {
+  if (!import.meta.env.PROD) return;
+  const currentSrc = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.getAttribute('src');
+  if (!currentSrc) return;
+  try {
+    const res = await fetch('/index.html', { cache: 'no-store' });
+    if (!res.ok) return;
+    const html = await res.text();
+    const match = html.match(/src=["'](\/assets\/[^"']+\.js)["']/);
+    if (match?.[1] && match[1] !== currentSrc) {
+      notifyUpdate();
+    }
+  } catch {}
+}
+
+/** Registers the PWA service worker and checks for new deployments on launch and resume. */
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+    void navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          notifyUpdate(reg.waiting);
+        }
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdate(worker);
+            }
+          });
+        });
+
+        const checkNow = () => {
+          const now = Date.now();
+          if (now - lastUpdateCheck < 30_000) return;
+          lastUpdateCheck = now;
+          void reg.update().catch(() => {});
+          void checkProdBundleChanged();
+        };
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') checkNow();
+        });
+        window.addEventListener('online', checkNow);
+      })
+      .catch(() => {});
   });
 }
 
@@ -67,4 +121,36 @@ export function usePwaInstall() {
   }
 
   return { canInstall, iosHintOpen, setIosHintOpen, triggerInstall };
+}
+
+/** Tracks whether a newly deployed PWA version is waiting to replace the running session. */
+export function usePwaUpdate() {
+  const [updateAvailable, setUpdateAvailable] = useState(() => !!waitingWorker);
+
+  useEffect(() => {
+    const onReady = () => setUpdateAvailable(true);
+    window.addEventListener(UPDATE_EVENT, onReady);
+    return () => window.removeEventListener(UPDATE_EVENT, onReady);
+  }, []);
+
+  function applyUpdate() {
+    setUpdateAvailable(false);
+    if (waitingWorker && 'serviceWorker' in navigator) {
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      });
+      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      return;
+    }
+    window.location.reload();
+  }
+
+  function dismissUpdate() {
+    setUpdateAvailable(false);
+  }
+
+  return { updateAvailable, applyUpdate, dismissUpdate };
 }

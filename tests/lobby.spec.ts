@@ -221,7 +221,7 @@ test('offline checkmate shows winning modal that closes on cross and outside cli
  await page.getByRole('button',{name:'d8 Black queen',exact:true}).click();
  await page.getByRole('button',{name:'h4 empty, legal move',exact:true}).click();
  await expect(dialog).toBeVisible();
- await page.mouse.click(10,10);
+ await page.locator('[data-slot="dialog-overlay"]').click({position:{x:10,y:10}});
  await expect(dialog).toBeHidden();
 
  // Verify capture sound triggers multi-hit impact distinct from normal move
@@ -264,7 +264,7 @@ test('offline checkmate shows winning modal that closes on cross and outside cli
   await page.getByRole('button',{name:to,exact:true}).click();
  }
  await expect(dialog.getByRole('heading',{name:'A well-played draw.'})).toBeVisible();
- await page.mouse.click(10,10);
+ await page.locator('[data-slot="dialog-overlay"]').click({position:{x:10,y:10}});
  await expect(dialog).toBeHidden();
 });
 test('online winning modal closes on cross and outside click',async({page,context})=>{
@@ -471,6 +471,11 @@ test('full site fits small phone viewport without horizontal overflow',async({pa
  await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'Your next move.'})).toBeVisible();
+ expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+ await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
+ await expect(page.getByRole('button',{name:'e4 White pawn',exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>window.scrollY)).toBe(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
 
  // Practice New game & Settings dialogs fit 360px phone
@@ -504,6 +509,7 @@ test('exposes valid PWA manifest, service worker, icons, and phone install butto
  const manifest=await manifestRes.json();
  expect(manifest.name).toBe('Nocturne Chess');
  expect(manifest.display).toBe('standalone');
+ expect(manifest.orientation).toBeUndefined();
  for(const path of ['/sw.js','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']){
   const res=await request.get(path);
   expect(res.status()).toBe(200);
@@ -528,6 +534,15 @@ test('exposes valid PWA manifest, service worker, icons, and phone install butto
  await installBtn.click();
  await expect(installBtn).toBeHidden();
  expect(await page.evaluate(()=>(window as any).__pwaPrompted)).toBe(1);
+
+ // Update prompt opens when a newer build is ready and closes cleanly via Close button
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('nocturne:update-ready')));
+ const updateDialog=page.getByRole('dialog',{name:'Update available'});
+ await expect(updateDialog).toBeVisible();
+ await expect(updateDialog.getByRole('button',{name:'Update now',exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await updateDialog.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(updateDialog).toBeHidden();
 });
 
 

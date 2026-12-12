@@ -439,12 +439,14 @@ export function MoveHistory({
   onCopyPgn?: () => void;
   onCopyFen?: () => void;
 }) {
-  const end = useRef<HTMLDivElement>(null);
+  const scrollBox = useRef<HTMLDivElement>(null);
   const currentPly = activePly === null ? moves.length : activePly;
   const viewingHistory = activePly !== null && activePly < moves.length;
 
   useEffect(() => {
-    if (activePly === null) end.current?.scrollIntoView({ block: 'nearest' });
+    if (activePly === null && moves.length > 0 && scrollBox.current) {
+      scrollBox.current.scrollTop = scrollBox.current.scrollHeight;
+    }
   }, [moves.length, activePly]);
 
   function jump(next: number) {
@@ -484,7 +486,7 @@ export function MoveHistory({
         <span>White</span>
         <span>Black</span>
       </div>
-      <div className="score-scroll">
+      <div className="score-scroll" ref={scrollBox}>
         {moves.length ? (
           Array.from({ length: Math.ceil(moves.length / 2) }, (_, i) => {
             const wPly = i * 2 + 1;
@@ -526,7 +528,6 @@ export function MoveHistory({
         ) : (
           <p className="score-empty">Your story starts with the first move.</p>
         )}
-        <div ref={end} />
       </div>
       {moves.length > 0 && onSelectPly && (
         <div className="replay-controls" role="group" aria-label="Move navigation">
