@@ -65,6 +65,10 @@ test('online promotion uses a dialog and fullscreen fills phone viewport',async(
  await page.setViewportSize({width:844,height:390});
  await page.getByRole('button',{name:'Fullscreen',exact:true}).click();
  expect((await page.locator('.board-2d').boundingBox())!.height).toBeGreaterThan(200);
+ await page.getByRole('button',{name:'Hide sidebar',exact:true}).click();
+ await expect(page.locator('.match-sidebar')).toBeHidden();
+ await page.getByRole('button',{name:'Show sidebar',exact:true}).click();
+ await expect(page.locator('.match-sidebar')).toBeVisible();
  await page.screenshot({path:'test-results/match-landscape.png'});
 });
 test('finished game announces winner and checkmate',async({page})=>{
