@@ -19,7 +19,7 @@ async function checkProdBundleChanged() {
   const currentSrc = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.getAttribute('src');
   if (!currentSrc) return;
   try {
-    const res = await fetch('/index.html', { cache: 'no-store' });
+    const res = await fetch(`/?pwa_v=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return;
     const html = await res.text();
     const match = html.match(/src=["'](\/assets\/[^"']+\.js)["']/);
@@ -33,9 +33,9 @@ async function checkProdBundleChanged() {
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
-  window.addEventListener('load', () => {
+  const register = () => {
     void navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         if (reg.waiting && navigator.serviceWorker.controller) {
           notifyUpdate(reg.waiting);
@@ -52,19 +52,26 @@ export function registerServiceWorker() {
 
         const checkNow = () => {
           const now = Date.now();
-          if (now - lastUpdateCheck < 30_000) return;
+          if (now - lastUpdateCheck < 10_000) return;
           lastUpdateCheck = now;
           void reg.update().catch(() => {});
           void checkProdBundleChanged();
         };
 
+        checkNow();
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') checkNow();
         });
+        window.addEventListener('pageshow', checkNow);
+        window.addEventListener('focus', checkNow);
         window.addEventListener('online', checkNow);
+        window.setInterval(checkNow, 60_000);
       })
       .catch(() => {});
-  });
+  };
+
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
 }
 
 function isStandaloneMode(): boolean {
