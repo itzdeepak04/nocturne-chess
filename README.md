@@ -58,7 +58,7 @@ chess-ui/
     │       └── useCommunication.ts # Match chat & WebRTC voice state hook
     ├── components/
     │   ├── chess/
-    │   │   ├── Board.tsx           # 2D (tap & drag) + 3D Three.js board
+    │   │   ├── Board.tsx           # 2D (tap-to-move) + 3D Three.js board
     │   │   └── MatchUi.tsx         # MoveHistory, ResultDialog, SettingsDialog, VolumeControl, helpers
     │   └── ui/                     # Reusable Radix + Tailwind UI primitives
     │       ├── button.tsx
