@@ -275,10 +275,11 @@ test('online winning modal closes on cross and outside click',async({page,contex
  await expect(dialog).toBeHidden();
 
  const page2=await context.newPage();
+ await page2.bringToFront();
  await mockLobby(page2,['f3','e5','g4','Qh4#'],'finished');
  const dialog2=page2.getByRole('dialog');
  await expect(dialog2).toBeVisible({timeout:10000});
- await page2.mouse.click(10,10);
+ await page2.locator('[data-slot="dialog-overlay"]').click({position:{x:10,y:10}});
  await expect(dialog2).toBeHidden();
 });
 test('settings icon and volume slider work in both practice and online lobby',async({page,context})=>{
@@ -330,6 +331,203 @@ test('settings icon and volume slider work in both practice and online lobby',as
  await expect(page3.getByRole('button',{name:'Settings',exact:true})).toBeVisible();
  await page3.getByRole('button',{name:'Settings',exact:true}).click();
  await expect(page3.getByRole('dialog').getByRole('heading',{name:'Table settings'})).toBeVisible();
+});
+test('resignation banner distinguishes who resigned and friends dialog supports decline and remove',async({page,context})=>{
+ const chess=new Chess();chess.move('e4');
+ const resignedMatch={id:'match1',code:'ABC123',white:'me',black:'other',fen:chess.fen(),moves:['e4'],status:'finished',result:'0-1',endReason:'resignation'};
+ const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64')+'.test';
+ await page.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+  localStorage.setItem('match:me','match1');
+ },{token});
+ await page.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  const data=path.endsWith('/friends/requests')?[]:path.endsWith('/friends')?[]:path.includes('/users/')?{id:'other',name:'Aarav',publicId:'NC-112233'}:resignedMatch;
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page.route('**/socket.io/**',route=>route.abort());
+ await page.goto('/#online');
+ await expect(page.getByRole('dialog')).toContainText('You resigned.');
+
+ // Verify decline request & remove friend actions
+ const page2=await context.newPage();
+ let declined=0,removed=0;
+ await page2.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+ },{token});
+ await page2.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/decline')){declined++;await route.fulfill({json:{code:200,message:'Declined',data:{status:'declined'}}});return;}
+  if(route.request().method()==='DELETE'&&path.includes('/friends/')){removed++;await route.fulfill({json:{code:200,message:'Removed',data:{removed:true}}});return;}
+  const data=path.endsWith('/friends/requests')?[{_id:'req1',sender:{name:'Kiran',publicId:'NC-556677'}}]:path.endsWith('/friends')?[{id:'507f1f77bcf86cd799439022',name:'Aarav',publicId:'NC-112233'}]:[];
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page2.route('**/socket.io/**',route=>route.abort());
+ await page2.goto('/#online');
+ await page2.getByRole('button',{name:'Friends',exact:true}).click();
+ await page2.getByRole('button',{name:'Decline request from Kiran',exact:true}).click();
+ await page2.getByRole('button',{name:'Remove Aarav',exact:true}).click();
+ expect(declined).toBe(1);
+ expect(removed).toBe(1);
+});
+test('practice supports clocks, material advantage, move replay, drag-and-drop, and resign',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
+ await page.goto('/');
+
+ // Configure Two players + 5 min clock
+ await page.getByRole('button',{name:'Change mode',exact:true}).click();
+ await page.getByText('Two players',{exact:true}).click();
+ await page.getByText('5 min',{exact:true}).click();
+ await page.getByRole('button',{name:'Start game',exact:true}).click();
+ await expect(page.locator('.player-clock').first()).toHaveText('5:00');
+
+ // Drag-and-drop e2 -> e4
+ const e2Btn=page.getByRole('button',{name:'e2 White pawn',exact:true});
+ const e4Btn=page.getByRole('button',{name:'e4 empty',exact:true});
+ await e2Btn.scrollIntoViewIfNeeded();
+ const e2=await e2Btn.boundingBox();
+ const e4=await e4Btn.boundingBox();
+ await page.mouse.move(e2!.x+e2!.width/2,e2!.y+e2!.height/2);
+ await page.mouse.down();
+ await page.mouse.move(e4!.x+e4!.width/2,e4!.y+e4!.height/2,{steps:6});
+ await page.mouse.up();
+ await expect(page.getByRole('button',{name:'e4 White pawn',exact:true})).toBeVisible();
+
+ // Black moves d5, White captures exd5 -> +1 material advantage
+ await page.getByRole('button',{name:'d7 Black pawn',exact:true}).click();
+ await page.getByRole('button',{name:'d5 empty, legal move',exact:true}).click();
+ await page.getByRole('button',{name:'e4 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'d5 Black pawn, legal move',exact:true}).click();
+ await expect(page.locator('.player:not(.top) .adv')).toHaveText('+1');
+
+ // Replay moves via Previous / Live navigation
+ await page.getByRole('button',{name:'Previous move',exact:true}).click();
+ await expect(page.getByText('Viewing move 2 / 3')).toBeVisible();
+ await expect(page.getByRole('button',{name:'d5 Black pawn',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Live',exact:true}).click();
+ await expect(page.getByRole('button',{name:'d5 White pawn',exact:true})).toBeVisible();
+
+ // Resign opens winning dialog for opponent
+ await page.getByRole('button',{name:'Resign',exact:true}).click();
+ await expect(page.getByRole('dialog')).toContainText('Resignation');
+});
+test('online supports draw offers, clocks, premoves, and match history record',async({page,context})=>{
+ const chess=new Chess();chess.move('e4');
+ const activeTimedMatch={id:'match1',code:'ABC123',white:'me',black:'other',fen:chess.fen(),moves:['e4'],status:'active',result:null,timeControl:{initialMs:300000,incrementMs:0},whiteTimeMs:298000,blackTimeMs:300000,turnStartedAt:new Date().toISOString(),drawOfferBy:'other'};
+ const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64')+'.test';
+ let acceptedDraw=0;
+ await page.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+  localStorage.setItem('match:me','match1');
+ },{token});
+ await page.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/draw')){acceptedDraw++;await route.fulfill({json:{code:200,message:'OK',data:{...activeTimedMatch,status:'finished',result:'1/2-1/2',endReason:'agreement',drawOfferBy:null}}});return;}
+  const data=path.endsWith('/friends/requests')?[]:path.endsWith('/friends')?[]:path.includes('/users/')?{id:'other',name:'Aarav',publicId:'NC-112233'}:path.endsWith('/matches')?{active:activeTimedMatch,recent:[],stats:{wins:0,draws:0,losses:0}}:activeTimedMatch;
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page.route('**/socket.io/**',route=>route.abort());
+ await page.goto('/#online');
+
+ // Clocks visible and premove can be queued while opponent's turn
+ await expect(page.locator('.seat-clock')).toHaveCount(2);
+ await page.getByRole('button',{name:'d2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'d4 empty',exact:true}).click();
+ await expect(page.locator('.seat-status').nth(1)).toHaveText('PREMOVE SET');
+
+ // Draw offer banner can be accepted
+ await expect(page.getByText('Aarav offers a draw.')).toBeVisible();
+ await page.getByRole('button',{name:'Accept',exact:true}).click();
+ expect(acceptedDraw).toBe(1);
+ await expect(page.getByRole('dialog')).toContainText('Draw by agreement');
+
+ // Lobby shows player record & recent games when not in a match
+ const page2=await context.newPage();
+ const finishedGame={id:'old1',code:'XYZ999',white:'me',black:'other',fen:chess.fen(),moves:['e4'],status:'finished',result:'1-0',endReason:'checkmate'};
+ await page2.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+ },{token});
+ await page2.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  const data=path.endsWith('/friends/requests')?[]:path.endsWith('/friends')?[]:path.endsWith('/matches')?{active:null,recent:[finishedGame],stats:{wins:1,draws:0,losses:0}}:[];
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page2.route('**/socket.io/**',route=>route.abort());
+ await page2.goto('/#online');
+ await expect(page2.getByRole('heading',{name:'Recent games'})).toBeVisible();
+ await expect(page2.getByText('1 Wins')).toBeVisible();
+ await expect(page2.getByText('Won · 1-0')).toBeVisible();
+});
+test('full site fits small phone viewport without horizontal overflow',async({page,context})=>{
+ await page.setViewportSize({width:360,height:780});
+ await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'Your next move.'})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+
+ // Practice New game & Settings dialogs fit 360px phone
+ await page.getByRole('button',{name:'New game',exact:true}).click();
+ await expect(page.getByRole('dialog')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await expect(page.getByRole('dialog')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await page.getByRole('button',{name:'Done',exact:true}).click();
+
+ // Auth screen fits 360px phone
+ await page.getByRole('link',{name:'Online lobby'}).click();
+ await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+
+ // Online match + fullscreen fit 360px phone
+ const page2=await context.newPage();
+ await page2.setViewportSize({width:360,height:780});
+ await mockLobby(page2,['e4','e5']);
+ await expect(page2.getByRole('button',{name:'Resign',exact:true})).toBeVisible();
+ expect(await page2.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await page2.getByRole('button',{name:'Fullscreen',exact:true}).click();
+ expect(await page2.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+});
+test('exposes valid PWA manifest, service worker, icons, and phone install button',async({page,request})=>{
+ const manifestRes=await request.get('/manifest.webmanifest');
+ expect(manifestRes.status()).toBe(200);
+ const manifest=await manifestRes.json();
+ expect(manifest.name).toBe('Nocturne Chess');
+ expect(manifest.display).toBe('standalone');
+ for(const path of ['/sw.js','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']){
+  const res=await request.get(path);
+  expect(res.status()).toBe(200);
+ }
+
+ await page.setViewportSize({width:360,height:780});
+ await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
+ await page.goto('/');
+ await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/manifest.webmanifest');
+
+ await page.evaluate(()=>{
+  (window as any).__pwaPrompted=0;
+  const ev=new Event('beforeinstallprompt',{cancelable:true}) as any;
+  ev.prompt=async()=>{ (window as any).__pwaPrompted+=1; };
+  ev.userChoice=Promise.resolve({outcome:'accepted',platform:'web'});
+  window.dispatchEvent(ev);
+ });
+
+ const installBtn=page.getByRole('button',{name:'Install app'});
+ await expect(installBtn).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await installBtn.click();
+ await expect(installBtn).toBeHidden();
+ expect(await page.evaluate(()=>(window as any).__pwaPrompted)).toBe(1);
 });
 
 

@@ -1,11 +1,54 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Chess, Move } from 'chess.js';
-import { Check, Crown, SlidersHorizontal, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Crown, RotateCcw, SlidersHorizontal, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { ChessSound, getSoundEnabled, getSoundVolume, playChessSound } from './sound';
+import { ChessSound, getSoundEnabled, getSoundVolume, playChessSound } from '@/lib/sound';
 
 export const pieceGlyph: Record<string, string> = { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚' };
+const pieceMaterial: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+export const TIME_CONTROLS = [
+  { id: 'none', label: 'Untimed', initialMs: 0, incrementMs: 0 },
+  { id: '3+2', label: '3 + 2', initialMs: 180_000, incrementMs: 2_000 },
+  { id: '5+0', label: '5 min', initialMs: 300_000, incrementMs: 0 },
+  { id: '10+0', label: '10 min', initialMs: 600_000, incrementMs: 0 },
+] as const;
+
+/** Formats remaining milliseconds as MM:SS (with tenths under 10 seconds). */
+export function formatClock(ms: number): string {
+  const clamped = Math.max(0, ms);
+  if (clamped < 10_000) {
+    const secs = Math.floor(clamped / 100) / 10;
+    return `0:${secs < 10 ? '0' : ''}${secs.toFixed(1)}`;
+  }
+  const totalSecs = Math.ceil(clamped / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/** Returns net material lead (> 0) for the given color on the current board. */
+export function materialAdvantage(game: Chess, color: 'w' | 'b'): number {
+  let w = 0;
+  let b = 0;
+  for (const row of game.board()) {
+    for (const p of row) {
+      if (!p) continue;
+      if (p.color === 'w') w += pieceMaterial[p.type] || 0;
+      else b += pieceMaterial[p.type] || 0;
+    }
+  }
+  return Math.max(0, color === 'w' ? w - b : b - w);
+}
+
+/** Replays a SAN move list up to the requested ply (null = live position). */
+export function replayAtPly(moves: string[], ply: number | null): Chess {
+  const target = ply === null ? moves.length : Math.max(0, Math.min(moves.length, ply));
+  const g = new Chess();
+  for (let i = 0; i < target; i++) g.move(moves[i]);
+  return g;
+}
 
 /** Formats the opponent pieces captured by the given side in capture order. */
 export function capturedPieces(history: Move[], color: 'w' | 'b') {
@@ -32,6 +75,9 @@ export function ResultDialog({
   drawn = false,
   primaryLabel,
   onPrimary,
+  rematchLabel,
+  onRematch,
+  onCopyPgn,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -41,6 +87,9 @@ export function ResultDialog({
   drawn?: boolean;
   primaryLabel: string;
   onPrimary: () => void;
+  rematchLabel?: string;
+  onRematch?: () => void;
+  onCopyPgn?: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -53,6 +102,18 @@ export function ResultDialog({
           <button className="secondary" onClick={() => onOpenChange(false)}>
             Review board
           </button>
+          {onCopyPgn && (
+            <button className="secondary" onClick={onCopyPgn}>
+              <Copy size={15} />
+              Copy PGN
+            </button>
+          )}
+          {onRematch && rematchLabel && (
+            <button className="secondary" onClick={onRematch}>
+              <RotateCcw size={15} />
+              {rematchLabel}
+            </button>
+          )}
           <button className="primary" onClick={onPrimary}>
             {primaryLabel}
           </button>
@@ -365,10 +426,126 @@ export function SettingsDialog({
   );
 }
 
-export function MoveHistory({moves}:{moves:string[]}) {
-  const end=useRef<HTMLDivElement>(null);
-  useEffect(()=>{end.current?.scrollIntoView({block:'nearest'});},[moves.length]);
-  return <section className="score-sheet" aria-label="Move history"><div className="score-heading"><h3>Move history</h3><span>{moves.length} plies</span></div><div className="score-columns"><span>#</span><span>White</span><span>Black</span></div><div className="score-scroll">{moves.length?Array.from({length:Math.ceil(moves.length/2)},(_,i)=><div className="score-row" key={i}><span>{i+1}.</span><span className={i*2===moves.length-1?'latest':''}>{moves[i*2]}</span><span className={i*2+1===moves.length-1?'latest':''}>{moves[i*2+1]||'—'}</span></div>):<p className="score-empty">Your story starts with the first move.</p>}<div ref={end}/></div></section>;
+export function MoveHistory({
+  moves,
+  activePly = null,
+  onSelectPly,
+  onCopyPgn,
+  onCopyFen,
+}: {
+  moves: string[];
+  activePly?: number | null;
+  onSelectPly?: (ply: number | null) => void;
+  onCopyPgn?: () => void;
+  onCopyFen?: () => void;
+}) {
+  const end = useRef<HTMLDivElement>(null);
+  const currentPly = activePly === null ? moves.length : activePly;
+  const viewingHistory = activePly !== null && activePly < moves.length;
+
+  useEffect(() => {
+    if (activePly === null) end.current?.scrollIntoView({ block: 'nearest' });
+  }, [moves.length, activePly]);
+
+  function jump(next: number) {
+    if (!onSelectPly) return;
+    if (next >= moves.length) onSelectPly(null);
+    else onSelectPly(Math.max(0, next));
+  }
+
+  return (
+    <section className="score-sheet" aria-label="Move history">
+      <div className="score-heading">
+        <h3>Move history</h3>
+        <div className="score-meta">
+          <span>{moves.length} plies</span>
+          {moves.length > 0 && onCopyPgn && (
+            <button type="button" className="mini-copy" title="Copy PGN" aria-label="Copy PGN" onClick={onCopyPgn}>
+              PGN
+            </button>
+          )}
+          {onCopyFen && (
+            <button type="button" className="mini-copy" title="Copy FEN" aria-label="Copy FEN" onClick={onCopyFen}>
+              FEN
+            </button>
+          )}
+        </div>
+      </div>
+      {viewingHistory && onSelectPly && (
+        <div className="replay-banner">
+          <span>Viewing move {currentPly} / {moves.length}</span>
+          <button type="button" onClick={() => onSelectPly(null)}>
+            Live
+          </button>
+        </div>
+      )}
+      <div className="score-columns">
+        <span>#</span>
+        <span>White</span>
+        <span>Black</span>
+      </div>
+      <div className="score-scroll">
+        {moves.length ? (
+          Array.from({ length: Math.ceil(moves.length / 2) }, (_, i) => {
+            const wPly = i * 2 + 1;
+            const bPly = i * 2 + 2;
+            const wMove = moves[i * 2];
+            const bMove = moves[i * 2 + 1];
+            return (
+              <div className="score-row" key={i}>
+                <span>{i + 1}.</span>
+                {onSelectPly ? (
+                  <button
+                    type="button"
+                    className={`move-cell ${currentPly === wPly ? 'latest' : ''}`}
+                    onClick={() => jump(wPly)}
+                  >
+                    {wMove}
+                  </button>
+                ) : (
+                  <span className={i * 2 === moves.length - 1 ? 'latest' : ''}>{wMove}</span>
+                )}
+                {bMove ? (
+                  onSelectPly ? (
+                    <button
+                      type="button"
+                      className={`move-cell ${currentPly === bPly ? 'latest' : ''}`}
+                      onClick={() => jump(bPly)}
+                    >
+                      {bMove}
+                    </button>
+                  ) : (
+                    <span className={i * 2 + 1 === moves.length - 1 ? 'latest' : ''}>{bMove}</span>
+                  )
+                ) : (
+                  <span>—</span>
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <p className="score-empty">Your story starts with the first move.</p>
+        )}
+        <div ref={end} />
+      </div>
+      {moves.length > 0 && onSelectPly && (
+        <div className="replay-controls" role="group" aria-label="Move navigation">
+          <button type="button" title="First move" aria-label="First move" disabled={currentPly <= 0} onClick={() => jump(0)}>
+            <ChevronsLeft size={16} />
+          </button>
+          <button type="button" title="Previous move" aria-label="Previous move" disabled={currentPly <= 0} onClick={() => jump(currentPly - 1)}>
+            <ChevronLeft size={16} />
+          </button>
+          <button type="button" title="Next move" aria-label="Next move" disabled={currentPly >= moves.length} onClick={() => jump(currentPly + 1)}>
+            <ChevronRight size={16} />
+          </button>
+          <button type="button" title="Latest move" aria-label="Latest move" disabled={currentPly >= moves.length} onClick={() => onSelectPly(null)}>
+            <ChevronsRight size={16} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function Toast({message,onClose}:{message:string;onClose:()=>void}) {

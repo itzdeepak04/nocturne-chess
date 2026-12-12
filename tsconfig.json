@@ -20,14 +20,12 @@
     ],
     "paths": {
       "@/*": [
-        "./*"
+        "./src/*"
       ]
     }
   },
   "include": [
     "src",
-    "components",
-    "lib",
     "vite.config.ts"
   ]
 }
