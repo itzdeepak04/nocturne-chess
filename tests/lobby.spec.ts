@@ -5,6 +5,9 @@ test('practice opens without login and both board views are available',async({pa
  await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'Your next move.'})).toBeVisible();
+ const desktopBoard=await page.locator('.board-2d').boundingBox();
+ const desktopCtrl=await page.locator('.board-controls').boundingBox();
+ expect(desktopCtrl!.y).toBeGreaterThanOrEqual(desktopBoard!.y+desktopBoard!.height);
  await expect(page.getByRole('button',{name:'e2 White pawn',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
  await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
@@ -375,8 +378,67 @@ test('resignation banner distinguishes who resigned and friends dialog supports 
  await page2.getByRole('button',{name:'Friends',exact:true}).click();
  await page2.getByRole('button',{name:'Decline request from Kiran',exact:true}).click();
  await page2.getByRole('button',{name:'Remove Aarav',exact:true}).click();
+ const removeDialog=page2.getByRole('dialog',{name:'Remove friend?'});
+ await expect(removeDialog).toBeVisible();
+ expect(removed).toBe(0);
+ await removeDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+ await expect(removeDialog).toBeHidden();
+ expect(removed).toBe(0);
+ await page2.getByRole('button',{name:'Remove Aarav',exact:true}).click();
+ await page2.getByRole('dialog',{name:'Remove friend?'}).getByRole('button',{name:'Remove',exact:true}).click();
  expect(declined).toBe(1);
  expect(removed).toBe(1);
+});
+test('player lookup shows online stats comparison before sending friend request',async({page})=>{
+ const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64')+'.test';
+ let sentRequests=0;
+ await page.addInitScript(({token}:{token:string})=>{
+  const session={accessToken:token,user:{id:'me',name:'Deepak',email:'player@example.test',publicId:'NC-A1B2C3'}};
+  localStorage.setItem('nocturne_session',JSON.stringify(session));
+  localStorage.setItem('nocturne_token',token);localStorage.setItem('board-mode','2d');
+ },{token});
+ await page.route((url:URL)=>url.pathname.startsWith('/api/'),async(route:any)=>{
+  const req=route.request();
+  const path=new URL(req.url()).pathname;
+  if(path.endsWith('/users/lookup/NC-998877')){
+   await route.fulfill({json:{code:200,message:'OK',data:{
+    user:{id:'stranger',name:'Rohan',publicId:'NC-998877'},
+    isSelf:false,
+    isFriend:false,
+    stats:{played:10,wins:7,draws:1,losses:2,winRate:70},
+    myStats:{played:8,wins:4,draws:2,losses:2,winRate:50},
+    headToHead:{played:3,viewerWins:1,targetWins:2,draws:0},
+   }}});
+   return;
+  }
+  if(path.endsWith('/friends/requests')&&req.method()==='POST'){
+   sentRequests++;
+   await route.fulfill({json:{code:201,message:'OK',data:{ok:true}}});
+   return;
+  }
+  const data=path.endsWith('/friends/requests')?[]:path.endsWith('/friends')?[]:path.endsWith('/matches')?{active:null,recent:[],stats:{wins:4,draws:2,losses:2}}:[];
+  await route.fulfill({json:{code:200,message:'OK',data}});
+ });
+ await page.route('**/socket.io/**',route=>route.abort());
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('/#online');
+ await page.getByRole('button',{name:'Friends',exact:true}).click();
+ await page.getByRole('textbox',{name:'Friend user ID'}).fill('NC-998877');
+ await page.getByRole('button',{name:'Find player',exact:true}).click();
+
+ // Preview card shows opponent online stats & head-to-head without immediately sending a friend request
+ expect(sentRequests).toBe(0);
+ const card=page.getByRole('region',{name:'Player stats comparison'});
+ await expect(card).toContainText('Rohan');
+ await expect(card).toContainText('70%');
+ await expect(card).toContainText('50%');
+ await expect(card).toContainText('Head-to-head: You 1 – 0 – 2 Rohan (3 games)');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+
+ // Clicking Send friend request triggers the POST request
+ await card.getByRole('button',{name:'Send friend request',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Friend request sent');
+ expect(sentRequests).toBe(1);
 });
 test('practice supports clocks, material advantage, move replay, tap-to-move, and resign',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('board-mode','2d'));
@@ -473,6 +535,9 @@ test('full site fits small phone viewport without horizontal overflow',async({pa
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'Your next move.'})).toBeVisible();
  expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+ const phoneBoard=await page.locator('.board-2d').boundingBox();
+ const phoneCtrl=await page.locator('.board-controls').boundingBox();
+ expect(phoneCtrl!.y).toBeGreaterThanOrEqual(phoneBoard!.y+phoneBoard!.height);
  await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
  await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
  await expect(page.getByRole('button',{name:'e4 White pawn',exact:true})).toBeVisible();
@@ -543,6 +608,13 @@ test('exposes valid PWA manifest, service worker, icons, and phone install butto
  await expect(updateDialog.getByRole('button',{name:'Update now',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  await updateDialog.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(updateDialog).toBeHidden();
+
+ // Active match in progress suppresses update prompt mid-game
+ await page.getByRole('button',{name:'e2 White pawn',exact:true}).click();
+ await page.getByRole('button',{name:'e4 empty, legal move',exact:true}).click();
+ await expect(page.getByRole('button',{name:'e4 White pawn',exact:true})).toBeVisible();
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('nocturne:update-ready')));
  await expect(updateDialog).toBeHidden();
 });
 
