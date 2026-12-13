@@ -10,6 +10,7 @@ import { chooseMove } from '@/engine/engine.mjs';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { MoveHistory, ResultDialog, SettingsDialog, TIME_CONTROLS, VolumeControl, capturedPieces, formatClock, materialAdvantage, moveSoundKind, pieceGlyph, replayAtPly, resultReason } from '@/components/chess/MatchUi';
 import { getSoundEnabled, getSoundVolume, playChessSound, setSoundEnabled, setSoundVolume } from '@/lib/sound';
+import { setGameInProgress } from '@/lib/pwa';
 const names: Record<string,string>={p:'Pawn',r:'Rook',n:'Knight',b:'Bishop',q:'Queen',k:'King'};
 type TimeControlId = (typeof TIME_CONTROLS)[number]['id'];
 export default function Home(){
@@ -24,6 +25,7 @@ export default function Home(){
  const last=displayHistory.at(-1);
  const legal=!viewingHistory&&selected?g.moves({square:selected,verbose:true}).map(m=>m.to):[];
  const finished=g.isGameOver()||!!timeoutWinner||!!resignedBy;
+ useEffect(()=>{setGameInProgress(history.length>0&&!finished);return()=>setGameInProgress(false);},[history.length,finished]);
  const activeTC=TIME_CONTROLS.find(t=>t.id===timeControlId)!;
  function updateSound(next:boolean){setSound(next);setSoundEnabled(next);if(next&&volume<=0){const restored=setSoundVolume(75);setVolume(restored);}}
  function updateVolume(next:number){const saved=setSoundVolume(next);setVolume(saved);if(saved>0&&!sound)setSound(true);}

@@ -7,15 +7,22 @@ interface BeforeInstallPromptEvent extends Event {
 
 const UPDATE_EVENT = 'nocturne:update-ready';
 let waitingWorker: ServiceWorker | null = null;
+let activeGame = false;
 let lastUpdateCheck = 0;
+
+/** Marks whether a chess match is currently active so updates never interrupt gameplay. */
+export function setGameInProgress(active: boolean) {
+  activeGame = active;
+}
 
 function notifyUpdate(worker: ServiceWorker | null = null) {
   if (worker) waitingWorker = worker;
+  if (activeGame) return;
   window.dispatchEvent(new CustomEvent(UPDATE_EVENT));
 }
 
 async function checkProdBundleChanged() {
-  if (!import.meta.env.PROD) return;
+  if (!import.meta.env.PROD || activeGame) return;
   const currentSrc = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.getAttribute('src');
   if (!currentSrc) return;
   try {
@@ -29,7 +36,7 @@ async function checkProdBundleChanged() {
   } catch {}
 }
 
-/** Registers the PWA service worker and checks for new deployments on launch and resume. */
+/** Registers the PWA service worker and checks for updates on initial open and idle resume (no timer polling). */
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
@@ -51,8 +58,9 @@ export function registerServiceWorker() {
         });
 
         const checkNow = () => {
+          if (activeGame) return;
           const now = Date.now();
-          if (now - lastUpdateCheck < 10_000) return;
+          if (now - lastUpdateCheck < 60_000) return;
           lastUpdateCheck = now;
           void reg.update().catch(() => {});
           void checkProdBundleChanged();
@@ -63,9 +71,7 @@ export function registerServiceWorker() {
           if (document.visibilityState === 'visible') checkNow();
         });
         window.addEventListener('pageshow', checkNow);
-        window.addEventListener('focus', checkNow);
         window.addEventListener('online', checkNow);
-        window.setInterval(checkNow, 60_000);
       })
       .catch(() => {});
   };
@@ -130,12 +136,14 @@ export function usePwaInstall() {
   return { canInstall, iosHintOpen, setIosHintOpen, triggerInstall };
 }
 
-/** Tracks whether a newly deployed PWA version is waiting to replace the running session. */
+/** Tracks whether a newly deployed PWA version is waiting outside an active game. */
 export function usePwaUpdate() {
-  const [updateAvailable, setUpdateAvailable] = useState(() => !!waitingWorker);
+  const [updateAvailable, setUpdateAvailable] = useState(() => !activeGame && !!waitingWorker);
 
   useEffect(() => {
-    const onReady = () => setUpdateAvailable(true);
+    const onReady = () => {
+      if (!activeGame) setUpdateAvailable(true);
+    };
     window.addEventListener(UPDATE_EVENT, onReady);
     return () => window.removeEventListener(UPDATE_EVENT, onReady);
   }, []);
